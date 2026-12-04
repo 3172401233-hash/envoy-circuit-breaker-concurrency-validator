@@ -1,0 +1,85 @@
+{
+  "name": "upstream-recovery-thundering-herd",
+  "description": "复刻题目场景: maxRequests=32 打满后 48 个请求在 pending 队列积压(上限64), 劣化期 5 次连续错误触发熔断 OPEN(450-2450ms); 半开探测遇慢响应超时, 退避重开(3450-7450ms); 上游 3200ms 恢复健康后, 第二次探测成功, 队列在 7462ms 同一时刻被 maxRequests 限额排空 32 个, 随后每 12ms 一波继续排空, 量化恢复瞬间的请求放大。",
+  "horizonMs": 12000,
+  "limits": {
+    "maxConnections": 40,
+    "maxPending": 64,
+    "maxRequests": 32,
+    "maxRetries": 8,
+    "streamsPerConnection": 1
+  },
+  "retry": {
+    "enabled": true,
+    "maxAttempts": 3,
+    "backoffMs": 200,
+    "backoffFactor": 2,
+    "budgetPercent": 20,
+    "minRetryConcurrency": 3,
+    "enforceBudget": true,
+    "retryPartial": false,
+    "retryOn": ["error_5xx", "timeout", "connection_closed", "partial_response", "connect_failure"]
+  },
+  "circuit": {
+    "enabled": true,
+    "tripOnHealth": false,
+    "errorThreshold": 5,
+    "windowMs": 30000,
+    "cooldownMs": 2000,
+    "backoffFactor": 2,
+    "maxCooldownMs": 8000,
+    "halfOpenProbes": 1,
+    "probeTimeoutMs": 1000
+  },
+  "timeoutMs": 0,
+  "initial": {
+    "time": 0,
+    "concurrency": 32,
+    "queued": 48,
+    "retries": 4,
+    "connections": 32
+  },
+  "health": [
+    { "t": 0, "healthy": false, "note": "上游开始劣化: 慢响应/连接重置/部分响应" },
+    { "t": 3200, "healthy": true, "note": "上游恢复健康" }
+  ],
+  "script": {
+    "phases": [
+      { "t": 0, "healthy": false, "outcome": "error", "latencyMs": 5000, "status": 503, "note": "劣化期: 长延迟后返回 503" },
+      { "t": 3000, "healthy": false, "outcome": "partial", "latencyMs": 60, "status": 200, "note": "恢复前夕: 部分响应后断连" },
+      { "t": 3200, "healthy": true, "outcome": "ok", "latencyMs": 12, "status": 200, "note": "恢复后: 快速 200" }
+    ]
+  },
+  "events": [
+    { "t": 100, "type": "response", "requestId": "seed-active-1", "status": 503, "note": "快速失败#1, 释放槽位, seed-queue-1 准入复用 seed-cx-5" },
+    { "t": 200, "type": "close", "connectionId": "seed-cx-2", "reason": "upstream-rst", "note": "快速失败#2(连接关闭, 杀掉 seed-retry-2), 连接池重建 cx-001 并准入 seed-queue-2" },
+    { "t": 300, "type": "response", "requestId": "seed-active-2", "status": 200, "complete": false, "note": "快速失败#3(部分响应, 关闭 seed-cx-6), 触发 partial 不重试策略, 重建 cx-002 准入 seed-queue-3" },
+    { "t": 400, "type": "response", "requestId": "seed-active-3", "status": 503, "note": "快速失败#4, seed-queue-4 准入" },
+    { "t": 450, "type": "response", "requestId": "seed-active-4", "status": 503, "note": "快速失败#5, 连续错误达阈值 -> 熔断 OPEN; 释放的槽位不再排空队列" },
+    { "t": 105, "type": "arrival", "id": "in-a-01" },
+    { "t": 121, "type": "arrival", "id": "in-a-02" },
+    { "t": 137, "type": "arrival", "id": "in-a-03" },
+    { "t": 153, "type": "arrival", "id": "in-a-04" },
+    { "t": 169, "type": "arrival", "id": "in-a-05" },
+    { "t": 185, "type": "arrival", "id": "in-a-06" },
+    { "t": 201, "type": "arrival", "id": "in-a-07" },
+    { "t": 217, "type": "arrival", "id": "in-a-08" },
+    { "t": 233, "type": "arrival", "id": "in-a-09" },
+    { "t": 249, "type": "arrival", "id": "in-a-10" },
+    { "t": 265, "type": "arrival", "id": "in-a-11" },
+    { "t": 281, "type": "arrival", "id": "in-a-12" },
+    { "t": 297, "type": "arrival", "id": "in-a-13" },
+    { "t": 313, "type": "arrival", "id": "in-a-14" },
+    { "t": 329, "type": "arrival", "id": "in-a-15" },
+    { "t": 345, "type": "arrival", "id": "in-a-16" },
+    { "t": 361, "type": "arrival", "id": "in-a-17" },
+    { "t": 377, "type": "arrival", "id": "in-a-18" },
+    { "t": 393, "type": "arrival", "id": "in-a-19", "note": "队列已达 maxPending=64 且 maxRequests 打满 -> pending_open 溢出拒绝" },
+    { "t": 409, "type": "arrival", "id": "in-a-20" },
+    { "t": 1000, "type": "close", "connectionId": "seed-cx-10", "reason": "idle-timeout-reset", "note": "OPEN 期间仍有连接关闭释放在途请求" },
+    { "t": 1200, "type": "arrival", "id": "in-open-1", "note": "OPEN 期间新到达快速失败 circuit_open" },
+    { "t": 1500, "type": "response", "requestId": "seed-active-10", "status": 500, "note": "OPEN 期间在途请求继续失败" },
+    { "t": 1800, "type": "arrival", "id": "in-open-2", "note": "OPEN 期间新到达快速失败 circuit_open" },
+    { "t": 7465, "type": "arrival", "id": "in-recovery-1", "note": "恢复排空瞬间的新到达, 受 maxRequests 约束进入队列, 下一波服务" }
+  ]
+}

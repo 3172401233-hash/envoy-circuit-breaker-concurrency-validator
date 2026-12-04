@@ -1,0 +1,25 @@
+{
+  "name": "envoy-circuit-breaker-concurrency-validator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline deterministic validator for Envoy-style concurrency circuit breakers (max connections / pending / requests / retries), queue drain, delayed recovery and retry budget contention.",
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/cli.js examples/herd-recovery.json",
+    "demo": "node src/cli.js examples/herd-recovery.json",
+    "demo:json": "node src/cli.js examples/herd-recovery.json --json"
+  },
+  "keywords": [
+    "envoy",
+    "circuit-breaker",
+    "concurrency",
+    "pending-requests",
+    "retry-budget",
+    "node-test"
+  ],
+  "license": "MIT"
+}
